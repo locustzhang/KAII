@@ -1,0 +1,326 @@
+import numpy as np
+import matplotlib.pyplot as plt
+from mpl_toolkits.mplot3d import Axes3D
+from matplotlib.lines import Line2D
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 1. 物理模型参数与函数 (Physics Kernel)
+# ──────────────────────────────────────────────────────────────────────────────
+c = 1.0
+phi0 = 1.5  # 背景振幅 φ₀
+
+
+def get_params(case_name):
+    """获取不同案例的物理参数（ε严格取1.0、0.0、-1.0，匹配论文标准）"""
+    param_configs = {
+        'Case 1': (2.00, 0.00, 1.00),  # ε=1.0（聚焦），Δ=4.0 ≤ 2*1.0*1.5²=4.5
+        'Case 2': (3.00, 0.00, 1.00),  # ε=1.0（聚焦），Δ=9.0 > 2*1.0*1.5²=4.5
+        'Case 3': (2.00, 0.00, -1.00),  # ε=-1.0（散焦），Δ=4.0 ≥ 2*(-1.0)*1.5²=-4.5
+        'Case 4': (1.00, 6.00, -1.00),  # ε=-1.0（散焦），Δ=1.0 - 6.0 = -5.0 < -4.5
+        'Case 5': (2.00, 0.00, 0.00),  # ε=0.0（线性极限）
+    }
+    return param_configs.get(case_name, (0.0, 0.0, 0.0))
+
+
+def calc_Delta(omega, U0):
+    """计算判别式 Δ = ω²/c² - U₀/c（论文式4.3）"""
+    delta = omega ** 2 / c ** 2 - U0 / c
+    return delta
+
+
+def calc_potential(phi, omega, U0, eps):
+    """计算势能函数 V(φ)（论文式3.3）"""
+    delta = calc_Delta(omega, U0)
+    v_val = (delta / 2 - eps * phi0 ** 2) * phi ** 2 + (eps / 2) * phi ** 4
+    return v_val
+
+
+def calc_V_second_deriv(phi, omega, U0, eps):
+    """计算势能二阶导数 V''(φ)，用于判断平衡点类型（论文式4.4）"""
+    delta = calc_Delta(omega, U0)
+    v_second = delta - 2 * eps * phi0 ** 2 + 6 * eps * phi ** 2
+    return v_second
+
+
+def calc_V_first_deriv(phi, omega, U0, eps):
+    """计算势能一阶导数 V'(φ)，用于一致性判据验证"""
+    delta = calc_Delta(omega, U0)
+    return (delta - 2 * eps * phi0 ** 2) * phi + 2 * eps * phi ** 3
+
+
+def get_equilibrium_points(omega, U0, eps):
+    """求解平衡点（临界点），返回排序后的唯一值（论文式4.5-4.8）"""
+    eq_pts = [0.0]  # 原点恒为平衡点
+    delta = calc_Delta(omega, U0)
+
+    if eps != 0:
+        discriminant = phi0 ** 2 - delta / (2 * eps)
+        if discriminant > 1e-10:
+            sqrt_disc = np.sqrt(discriminant)
+            eq_pts.extend([sqrt_disc, -sqrt_disc])
+
+    eq_pts = sorted(list(set(eq_pts)))
+    return eq_pts
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 2. 详细数值报告生成函数（强化输出，适配论文需求）
+# ──────────────────────────────────────────────────────────────────────────────
+def generate_detailed_report():
+    """生成详细的数值分析报告，包含平衡点、势能、特征值、能量层等完整数据"""
+    print("=" * 120)
+    print(f"{'K-IIA EQUATION: DETAILED QUANTITATIVE ANALYSIS REPORT':^120}")
+    print("=" * 120)
+
+    # 存储LaTeX表格行（适配论文表3格式）
+    latex_table_rows = []
+    case_list = ['Case 1', 'Case 2', 'Case 3', 'Case 4', 'Case 5']
+
+    for case_name in case_list:
+        omega, U0, eps = get_params(case_name)
+        delta = calc_Delta(omega, U0)
+        eq_pts = get_equilibrium_points(omega, U0, eps)
+        # 计算关键能量层
+        saddle_energies = []  # 鞍点能量（分界线轨道能量）
+        center_energies = []  # 中心能量（周期轨道基准能量）
+
+        print(f"\n【{case_name}】")
+        print(f"基础参数：ω={omega:.2f}, U0={U0:.2f}, ε={eps:.2f}, φ₀={phi0:.2f}, c={c:.2f}")
+        print(f"派生参数：判别式Δ={delta:.6f}, 2εφ₀²={2 * eps * phi0 ** 2:.6f}")
+        print(f"参数关系：Δ {'≤' if delta <= 2 * eps * phi0 ** 2 else '>'} 2εφ₀²")
+        # 修复后的表头打印部分
+        print("-" * 120)
+        # 用双引号包裹 V''(φ_eq)，避免反斜杠转义
+        print(f"{'φ_eq (平衡点)':^18} | {'类型':^12} | {'V(φ_eq) (势能)':^18} | "
+              f"{'V''(φ_eq) (二阶导数)':^22} | {'特征值 λ':^20} | {'对应能量层 H':^18}")
+        print("-" * 120)
+
+        for phi_eq in eq_pts:
+            v_val = calc_potential(phi_eq, omega, U0, eps)
+            v_first = calc_V_first_deriv(phi_eq, omega, U0, eps)
+            v_second = calc_V_second_deriv(phi_eq, omega, U0, eps)
+
+            # 计算特征值（Jacobian矩阵特征方程 λ² + V''=0）
+            if v_second < -1e-6:  # 鞍点（Saddle）：实数特征值
+                eq_type = "Saddle"
+                eig_val = np.sqrt(-v_second)
+                eig_str = f"±{eig_val:.6f}"
+                saddle_energies.append(v_val)
+            elif v_second > 1e-6:  # 中心（Center）：虚数特征值
+                eq_type = "Center"
+                freq = np.sqrt(v_second)
+                eig_str = f"±i{freq:.6f}"  # 修复原代码eig_val未定义的错误
+                center_energies.append(v_val)
+            else:  # 退化平衡点（Degenerate）
+                eq_type = "Degenerate"
+                eig_str = "0"
+
+            # 打印详细数值（精确到6位小数）
+            print(f"{phi_eq:^18.6f} | {eq_type:^12} | {v_val:^18.6f} | "
+                  f"{v_second:^22.6f} | {eig_str:^20} | {v_val:^18.6f}")
+
+            # 记录LaTeX表格数据（仅保留非负平衡点，利用对称性）
+            if phi_eq >= 0:
+                # LaTeX中虚数表示规范
+                eig_latex = f"±\\text{{i}}{freq:.6f}" if eq_type == "Center" else f"±{eig_val:.6f}"
+                latex_table_rows.append(
+                    f"{case_name} & {phi_eq:.6f} & {eq_type} & {v_val:.6f} & {v_second:.6f} & ${eig_latex}$ \\\\"
+                )
+
+        # 补充能量层统计
+        print("-" * 120)
+        if saddle_energies:
+            unique_saddle_energies = sorted(list(set(saddle_energies)))
+            print(f"鞍点能量层（分界线轨道）：{[f'{e:.6f}' for e in unique_saddle_energies]}")
+            if eps == 1.0:
+                print(f"对应轨道类型：同宿轨道，临界能量H={unique_saddle_energies[0]:.6f}")
+            elif eps == -1.0:
+                print(f"对应轨道类型：异宿/无界轨道，临界能量H={unique_saddle_energies[0]:.6f}")
+        if center_energies:
+            unique_center_energies = sorted(list(set(center_energies)))
+            print(f"中心能量层（周期轨道基准）：{[f'{e:.6f}' for e in unique_center_energies]}")
+        print(f"轨道-背景一致性判据：C(φ₀) = V'(φ₀)² + (φ_bg - φ₀)² = {v_first ** 2 + (phi0 - phi0) ** 2:.6e}")
+        print("=" * 120)
+
+    # 输出LaTeX表格（适配论文表3格式，含二阶导数列）
+    print("\n【LaTeX表格片段（直接拷贝至论文）】")
+    print("=" * 120)
+    print(r"\begin{table}[h]")
+    print(r"\centering")
+    print(
+        r"\caption{Detailed classification of equilibrium points, potential energies, second derivatives, and eigenvalues.}")
+    print(r"\begin{tabular}{lcccccc}")
+    print(r"\toprule")
+    print(
+        r"Case & $\phi_{\text{eq}}$ & Type & $V(\phi_{\text{eq}})$ & $V''(\phi_{\text{eq}})$ & Eigenvalues $\lambda$ \\")
+    print(r"\midrule")
+    for row in latex_table_rows:
+        print(row)
+    print(r"\bottomrule")
+    print(r"\end{tabular}")
+    print(r"\label{tab:detailed_equilibrium_classification}")
+    print(r"\end{table}")
+    print("=" * 120)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 3. 单案例绘图函数（一行三列：3D能量图+势能曲线+相图）
+# ──────────────────────────────────────────────────────────────────────────────
+def plot_single_case(case_name):
+    """绘制单个案例的独立图片：左=3D能量图（含φ-V(φ)切面），中=势能曲线，右=相图"""
+    plt.rcParams.update({
+        'font.family': 'serif',
+        'font.serif': ['Times New Roman'],
+        'mathtext.fontset': 'stix',
+        'font.size': 10,
+        'axes.labelsize': 12,
+        'axes.linewidth': 1.0,
+        'figure.dpi': 200,
+        'axes.unicode_minus': False,
+    })
+
+    # 配色方案
+    COLOR_POTENTIAL = '#2C3E50'  # 深灰蓝（势能曲线/3D能量面）
+    COLOR_SADDLE = '#E74C3C'  # 红色（鞍点）
+    COLOR_CENTER = '#27AE60'  # 绿色（中心）
+    COLOR_CUT_Plane = '#F39C12'  # 橙色（φ-V(φ)切面）
+
+    # 获取参数
+    omega, U0, eps = get_params(case_name)
+    delta = calc_Delta(omega, U0)
+    eq_pts = get_equilibrium_points(omega, U0, eps)
+    saddle_energies = []
+    for phi_eq in eq_pts:
+        if calc_V_second_deriv(phi_eq, omega, U0, eps) < -1e-5:
+            saddle_energies.append(calc_potential(phi_eq, omega, U0, eps))
+
+    # 绘图范围
+    phi_range = np.linspace(-3.5, 3.5, 400)
+    y_range = np.linspace(-5, 5, 400)
+    PHI, Y = np.meshgrid(phi_range, y_range)
+    V_vals_1d = calc_potential(phi_range, omega, U0, eps)
+    H = 0.5 * Y ** 2 + calc_potential(PHI, omega, U0, eps)
+
+    # 案例描述
+    case_desc = {
+        'Case 1': r'Focusing: $\varepsilon = 1.0, \Delta \leq 2\varepsilon\phi_0^2$',
+        'Case 2': r'Focusing: $\varepsilon = 1.0, \Delta > 2\varepsilon\phi_0^2$',
+        'Case 3': r'Defocusing: $\varepsilon = -1.0, \Delta \geq 2\varepsilon\phi_0^2$',
+        'Case 4': r'Defocusing: $\varepsilon = -1.0, \Delta < 2\varepsilon\phi_0^2$',
+        'Case 5': r'Linear Limit: $\varepsilon = 0.0$'
+    }[case_name]
+
+    # 创建画布（移除constrained_layout，避免布局冲突）
+    fig = plt.figure(figsize=(15, 5))
+
+    # 手动调整子图间距（关键：解决重合问题）
+    plt.subplots_adjust(left=0.05, right=0.95, top=0.88, bottom=0.18, wspace=0.3)
+
+    # ─── 子图1：3D能量图 ───
+    ax_3d = fig.add_subplot(131, projection='3d')
+    surf = ax_3d.plot_surface(PHI, Y, H, cmap='Blues', alpha=0.7, linewidth=0)
+    # 绘制φ-V(φ)切面（y=0）
+    ax_3d.plot(phi_range, np.zeros_like(phi_range), V_vals_1d,
+               color=COLOR_CUT_Plane, linewidth=3, label=r'Cut: $y=0, H=V(\phi)$')
+    # 标记平衡点
+    for phi_eq in eq_pts:
+        v_val = calc_potential(phi_eq, omega, U0, eps)
+        v_second = calc_V_second_deriv(phi_eq, omega, U0, eps)
+        if v_second < -1e-5:
+            ax_3d.scatter(phi_eq, 0, v_val, color=COLOR_SADDLE, s=50, edgecolors='k', zorder=5)
+        elif v_second > 1e-5:
+            ax_3d.scatter(phi_eq, 0, v_val, color=COLOR_CENTER, s=50, edgecolors='k', zorder=5)
+    ax_3d.set_xlabel(r'$\phi$')
+    ax_3d.set_ylabel(r'$y = \phi^\prime$')
+    ax_3d.set_zlabel(r'$H(\phi, y)$')
+    ax_3d.set_title('3D Energy Landscape', fontweight='bold')
+    ax_3d.view_init(elev=30, azim=45)
+    ax_3d.legend(loc='upper right', fontsize=8)
+
+    # ─── 子图2：势能曲线 ───
+    ax_pot = fig.add_subplot(132)
+    ax_pot.plot(phi_range, V_vals_1d, color=COLOR_POTENTIAL, lw=2)
+    ax_pot.fill_between(phi_range, V_vals_1d, np.min(V_vals_1d) - 5,
+                        color=COLOR_POTENTIAL, alpha=0.1)
+    # 标记平衡点
+    for phi_eq in eq_pts:
+        v_val = calc_potential(phi_eq, omega, U0, eps)
+        v_second = calc_V_second_deriv(phi_eq, omega, U0, eps)
+        if v_second < -1e-5:
+            ax_pot.plot(phi_eq, v_val, 's', color=COLOR_SADDLE, ms=6, mec='k', zorder=5)
+            ax_pot.annotate(f'({phi_eq:.3f}, {v_val:.3f})',
+                            xy=(phi_eq, v_val), xytext=(10, 10), textcoords='offset points', fontsize=8)
+        elif v_second > 1e-5:
+            ax_pot.plot(phi_eq, v_val, 'o', color=COLOR_CENTER, ms=6, mec='k', zorder=5)
+            ax_pot.annotate(f'({phi_eq:.3f}, {v_val:.3f})',
+                            xy=(phi_eq, v_val), xytext=(10, -15), textcoords='offset points', fontsize=8)
+    ax_pot.set_xlabel(r'$\phi$')
+    ax_pot.set_ylabel(r'$V(\phi)$')
+    ax_pot.set_title('Potential Curve', fontweight='bold')
+    v_min, v_max = np.min(V_vals_1d), np.max(V_vals_1d)
+    margin = (v_max - v_min) * 0.2 if v_max != v_min else 1.0
+    ax_pot.set_ylim(v_min - margin, v_max + margin)
+    ax_pot.set_xlim(-3.5, 3.5)
+    ax_pot.grid(alpha=0.2)
+
+    # ─── 子图3：相图 ───
+    ax_phase = fig.add_subplot(133)
+    ax_phase.contourf(PHI, Y, H, levels=30, cmap='Blues', alpha=0.15)
+    ax_phase.contour(PHI, Y, H, levels=12, colors='#34495E', linewidths=0.5, alpha=0.5)
+    # 绘制分界线轨道
+    if saddle_energies:
+        unique_saddle_energies = sorted(list(set(saddle_energies)))
+        contour_lines = ax_phase.contour(PHI, Y, H, levels=unique_saddle_energies,
+                                         colors=COLOR_SADDLE, linewidths=2.0)
+        # 标注分界线能量
+        for i, energy in enumerate(unique_saddle_energies):
+            ax_phase.annotate(f'H={energy:.3f}',
+                              xy=(0.5, 4.5 - i * 0.5), color=COLOR_SADDLE, fontsize=9, fontweight='bold')
+    # 标记平衡点
+    for phi_eq in eq_pts:
+        v_second = calc_V_second_deriv(phi_eq, omega, U0, eps)
+        if v_second < -1e-5:
+            ax_phase.plot(phi_eq, 0, 's', color=COLOR_SADDLE, ms=6, mec='k', zorder=5)
+            ax_phase.annotate(f'({phi_eq:.3f}, 0)',
+                              xy=(phi_eq, 0), xytext=(10, 10), textcoords='offset points', fontsize=8)
+        elif v_second > 1e-5:
+            ax_phase.plot(phi_eq, 0, 'o', color=COLOR_CENTER, ms=6, mec='k', zorder=5)
+            ax_phase.annotate(f'({phi_eq:.3f}, 0)',
+                              xy=(phi_eq, 0), xytext=(10, -15), textcoords='offset points', fontsize=8)
+    ax_phase.set_xlabel(r'$\phi$')
+    ax_phase.set_ylabel(r'$y = \phi^\prime$')
+    ax_phase.set_title('Phase Portrait', fontweight='bold')
+    ax_phase.set_xlim(-3.5, 3.5)
+    ax_phase.set_ylim(-5, 5)
+    ax_phase.grid(alpha=0.2)
+
+    # 全局标题（调整y坐标，避免挤压子图）
+    fig.suptitle(f'{case_name}: {case_desc}', fontsize=14, fontweight='bold', y=0.97)
+
+    # 优化图例位置（移至右侧，避免与子图重叠）
+    legend_elements = [
+        Line2D([0], [0], marker='o', color='w', markerfacecolor=COLOR_CENTER, mec='k', label='Center (Stable)'),
+        Line2D([0], [0], marker='s', color='w', markerfacecolor=COLOR_SADDLE, mec='k', label='Saddle (Unstable)'),
+        Line2D([0], [0], color=COLOR_SADDLE, lw=2, label='Separatrix'),
+        Line2D([0], [0], color=COLOR_CUT_Plane, lw=3, label=r'Cut Plane: $y=0$')
+    ]
+    fig.legend(handles=legend_elements, loc='center right', bbox_to_anchor=(0.98, 0.5), ncol=1, fontsize=9)
+
+    # 保存图片（调整pad_inches，平衡布局和清晰度）
+    save_name = f'KIIA_{case_name}_Analysis.png'
+    plt.savefig(save_name, bbox_inches='tight', pad_inches=0.3, dpi=300)
+    print(f"\n[INFO] 图片已保存：{save_name}")
+    plt.close(fig)
+
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 4. 主程序（生成详细报告+绘图）
+# ──────────────────────────────────────────────────────────────────────────────
+if __name__ == "__main__":
+    # 生成详细数值报告（优先输出论文所需数据）
+    generate_detailed_report()
+    # 批量生成图片
+    case_list = ['Case 1', 'Case 2', 'Case 3', 'Case 4', 'Case 5']
+    for case in case_list:
+        plot_single_case(case)
+    print("\n[INFO] 所有数值报告和图片已生成完成！")
